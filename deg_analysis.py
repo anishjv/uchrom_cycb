@@ -1,9 +1,12 @@
 import pandas as pd
 import numpy as np
-from typing import Optional, List
+from typing import Optional, List, Sequence
 import re
 import h5py
 import matplotlib.pyplot as plt
+import seaborn as sns
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import math
 import sys
 from changept import deriv_changept
@@ -203,6 +206,7 @@ def aggregate_clean_dfs(
 
         date, well = date_match.group(), well_match.group()
 
+
         if datewell_keep and not any(stub in date + well[0] for stub in datewell_keep):
             continue
         if pos_avoid and any(stub in (date + '_' + well) for stub in pos_avoid):
@@ -244,10 +248,12 @@ def filter_qc_cells(
     INPUTS:
         df_agg: pd.DataFrame, per-timepoint output of add_addl_metrics()
         df_agg_qc: pd.DataFrame, per-cell output of add_addl_metrics()
-        filters: Optional[list[str]], QC filters to apply (keys of QC_RULES)
+        filters: Optional[list[str]], QC filters to apply (keys of QC_RULES);
+            cells failing any of these are returned in the failed dataframes
         return_failed: bool, if True, also returns cells that failed QC
         drop_ifna_cols: Optional[list[str]], df_agg_qc columns to check for NaN;
-            a cell is dropped if any of these columns is NaN for that cell
+            a cell is dropped from ALL returned dataframes (including the failed
+            ones) if any of these columns is NaN for that cell
     OUTPUTS:
         If return_failed is False: (df_agg_c, df_agg_qc_pass)
         If return_failed is True:  (df_agg_c, df_agg_qc_pass, df_failed_c, df_agg_qc_fail)
@@ -264,6 +270,18 @@ def filter_qc_cells(
         "cellapp_end": lambda d: d["hysteresis_criterion"].astype(int) == 1,
     }
 
+    key_cols = ["cell_id", "date", "well"]
+
+    # Cells with NaN in drop_ifna_cols are removed from both dataframes up front,
+    # so they appear in neither the passed nor the failed outputs
+    if drop_ifna_cols:
+        na_mask = df_agg_qc[drop_ifna_cols].isna().any(axis=1)
+        na_index = pd.MultiIndex.from_frame(df_agg_qc.loc[na_mask, key_cols])
+        agg_index = pd.MultiIndex.from_frame(df_agg[key_cols])
+
+        df_agg_qc = df_agg_qc.loc[~na_mask]
+        df_agg = df_agg[~agg_index.isin(na_index)]
+
     qc_mask = pd.Series(True, index=df_agg_qc.index)
     if filters:
         for f_name in filters:
@@ -272,14 +290,11 @@ def filter_qc_cells(
             else:
                 raise ValueError(f"Unknown QC filter: {f_name}")
 
-    if drop_ifna_cols:
-        qc_mask &= df_agg_qc[drop_ifna_cols].notna().all(axis=1)
-
     df_agg_qc_pass = df_agg_qc.loc[qc_mask].copy()
     df_agg_qc_fail = df_agg_qc.loc[~qc_mask].copy()
 
-    failed_index = pd.MultiIndex.from_frame(df_agg_qc_fail[["cell_id", "date", "well"]])
-    agg_index = pd.MultiIndex.from_frame(df_agg[["cell_id", "date", "well"]])
+    failed_index = pd.MultiIndex.from_frame(df_agg_qc_fail[key_cols])
+    agg_index = pd.MultiIndex.from_frame(df_agg[key_cols])
 
     df_agg_c = df_agg[~agg_index.isin(failed_index)]
 
@@ -891,7 +906,7 @@ def adaptive_bilateral_1d(
     OUTPUTS:
         smoothed : npt.NDArray, smoothed trace, same shape as x.
     """
-    x = np.asarray(x)
+    x = np.asarray(x, dtype=float)
     n = len(x)
     if n <= 1:
         return x.copy()
@@ -1379,3 +1394,183 @@ def visualize_chromatin_hd5(
             figs.append(fig)
 
         return figs
+
+
+def plot_cell_montage(
+    agg: pd.DataFrame,
+    agg_qc: pd.DataFrame,
+    trace_cols: Sequence[str],
+    vline_cols: Sequence[str] = (),
+    bkg_shading_cols: Sequence[str] = (),
+    n_rows: int = 5,
+    n_cols: int = 5,
+    random_state: Optional[int] = None,
+    normalize: bool = False,
+    cell_keys: Sequence[str] = ("date", "well", "cell_id"),
+    trace_colors: Sequence[str] = (
+        "#3B3B3B", "#4682B4", "#8B9A5B", "#7A68A6", "#56B443", "#C17154",
+        "#E0A030", "#4C9F9F", "#A3447A", "#6B4226", "#2C3E6B", "#999999",
+    ),
+    vline_colors: Sequence[str] = (
+        "#C17154", "#7A68A6", "#56B443", "#E0A030", "#3B3B3B", "#4682B4",
+        "#8B9A5B", "#4C9F9F", "#A3447A", "#6B4226", "#2C3E6B", "#999999",
+    ),
+    bkg_colors: Sequence[str] = (
+        "#3B3B3B", "#4682B4", "#7A68A6", "#56B443", "#C17154", "#8B9A5B",
+        "#E0A030", "#4C9F9F", "#A3447A", "#6B4226", "#2C3E6B", "#999999",
+    ),
+    bkg_alpha: float = 0.15,
+    figsize: tuple = (9, 9),
+    fontsize: float = 5,
+    spine_lw: float = 0.6,
+) -> plt.Figure:
+
+    '''
+    Plots an n_rows x n_cols montage in which each panel shows one cell's
+    per-frame traces, with per-cell event frames marked as vertical lines
+    and (optionally) the panel background shaded by discrete, per-frame
+    state columns.
+    -------------------------------------------------------------------------
+    INPUTS:
+        agg: pd.DataFrame, per-timepoint df; needs 'frame', cell_keys,
+             trace_cols, and bkg_shading_cols
+        agg_qc: pd.DataFrame, per-cell df; needs cell_keys and vline_cols
+                (vline_cols values must be frame numbers, same units as agg['frame'])
+        trace_cols: list of agg columns to plot against frame (e.g. ['cycb_intensity'])
+        vline_cols: list of agg_qc columns to draw as vertical lines (e.g. ['cp_frame']); NaNs are skipped
+        bkg_shading_cols: list of agg columns, discrete-valued (e.g. 'semantic_contig',
+                   'deg_semantic'), used to shade each panel's background. For each
+                   column, a cell's frames are split into contiguous runs of equal
+                   value, and each run is shaded (axvspan) with the color assigned to
+                   that value. A value's color is fixed across the whole montage, and
+                   given a legend entry; colors are assigned independently per column,
+                   in sorted order of that column's unique values, from bkg_colors. A
+                   cell whose value never changes across its frames is simply tinted
+                   one color for the whole panel. Columns are drawn in list order, so
+                   later columns are layered on top of earlier ones (bkg_alpha blends
+                   them).
+        n_rows, n_cols: montage dimensions
+        random_state: if None, plots the first n_rows*n_cols cells of agg_qc;
+                      otherwise a random sample seeded with this value
+        normalize: if True, min-max scales each trace within each cell (useful when
+                   plotting columns with different units on the same axes)
+        cell_keys: columns that uniquely identify a cell
+        trace_colors, vline_colors: colors cycled through, by series index, for
+                   traces / vlines
+        bkg_colors: colors cycled through, by sorted value (independently per
+                   bkg_shading_col), for background shading
+        bkg_alpha: alpha applied to each background shading patch
+        figsize: figure size in inches
+        fontsize: font size for titles, ticks, labels, legend
+        spine_lw: spine width, also used for vline width
+    OUTPUTS:
+        fig: matplotlib Figure
+    '''
+
+    cell_keys = list(cell_keys)
+    trace_cols = list(trace_cols)
+    vline_cols = list(vline_cols)
+    bkg_shading_cols = list(bkg_shading_cols)
+    n_plots = n_rows * n_cols
+
+    # one row per cell, optionally subsampled
+    qc = agg_qc.drop_duplicates(cell_keys)
+    if len(qc) > n_plots:
+        qc = qc.sample(n_plots, random_state=random_state) if random_state is not None else qc.iloc[:n_plots]
+    qc = qc.set_index(cell_keys)
+
+    groups = {k: g.sort_values("frame") for k, g in agg.groupby(cell_keys, sort=False)}
+
+    # resolve (key, per-cell trace df) once, reused for both the background
+    # color-mapping pass below and the main drawing loop
+    cell_data = []
+    for key in qc.index:
+        key = key if isinstance(key, tuple) else (key,)
+        cell_data.append((key, groups.get(key)))
+
+    # assign each bkg_shading_col's distinct values a fixed color, in sorted
+    # order, independently per column, so a given value's color is stable
+    # across every panel in the montage (and usable for a legend)
+    bkg_value_color = {}
+    for col in bkg_shading_cols:
+        col_values = pd.concat(
+            [g[col] for _, g in cell_data if g is not None and col in g]
+        )
+        unique_vals = sorted(col_values.dropna().unique())
+        bkg_value_color[col] = {
+            val: bkg_colors[i % len(bkg_colors)] for i, val in enumerate(unique_vals)
+        }
+
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=figsize, squeeze=False)
+
+    for i, (ax, (key, g)) in enumerate(zip(axes.flat, cell_data)):
+
+        if g is None:
+            ax.set_axis_off()
+            continue
+
+        frames = g["frame"].to_numpy()
+
+        # shade background by contiguous runs of equal value, per column
+        for col in bkg_shading_cols:
+            vals = g[col].to_numpy()
+            change_pts = np.flatnonzero(vals[1:] != vals[:-1]) + 1
+            run_starts = np.r_[0, change_pts]
+            run_ends = np.r_[change_pts, len(vals)]
+            for s, e in zip(run_starts, run_ends):
+                val = vals[s]
+                if pd.isna(val):
+                    continue
+                color = bkg_value_color[col].get(val)
+                if color is None:
+                    continue
+                ax.axvspan(
+                    frames[s], frames[e - 1],
+                    color=color, alpha=bkg_alpha, lw=0, zorder=0,
+                )
+
+        for j, col in enumerate(trace_cols):
+            y = g[col].to_numpy(dtype=float)
+            if normalize:
+                rng = np.nanmax(y) - np.nanmin(y)
+                y = (y - np.nanmin(y)) / rng if rng > 0 else y - np.nanmin(y)
+            ax.plot(frames, y, color=trace_colors[j % len(trace_colors)], lw=1, zorder=2)
+
+        qc_row = qc.loc[key if len(key) > 1 else key[0]]
+        for j, col in enumerate(vline_cols):
+            v = qc_row[col]
+            if pd.notna(v):
+                ax.axvline(v, color=vline_colors[j % len(vline_colors)], ls="--", lw=spine_lw, zorder=1)
+
+        ax.set_title(", ".join(str(k) for k in key[::-1]), fontsize=fontsize, pad=2)
+        ax.tick_params(labelsize=fontsize, width=spine_lw, length=2, pad=1)
+        for spine in ax.spines.values():
+            spine.set_linewidth(spine_lw)
+        if i // n_cols == n_rows - 1:
+            ax.set_xlabel("frame", fontsize=fontsize, labelpad=1)
+
+    # hide any unused panels
+    for ax in list(axes.flat)[len(qc):]:
+        ax.set_axis_off()
+
+    sns.despine(fig=fig)
+
+    handles = [
+        Line2D([0], [0], color=trace_colors[j % len(trace_colors)], lw=1, label=col)
+        for j, col in enumerate(trace_cols)
+    ] + [
+        Line2D([0], [0], color=vline_colors[j % len(vline_colors)], lw=spine_lw * 1.5, ls="--", label=col)
+        for j, col in enumerate(vline_cols)
+    ] + [
+        Patch(facecolor=color, alpha=bkg_alpha, edgecolor="none", label=f"{col}={val}")
+        for col in bkg_shading_cols
+        for val, color in bkg_value_color[col].items()
+    ]
+    fig.legend(
+        handles=handles, loc="upper center", ncol=len(handles),
+        fontsize=fontsize + 1, frameon=False,
+    )
+
+    plt.tight_layout(rect=[0, 0, 1, 0.97])
+
+    return fig
