@@ -1021,7 +1021,7 @@ def add_addl_metrics(
         df_agg
         .groupby(["cell_id", "date", "well"], sort=False)["cell_area"]
         .transform(lambda x: adaptive_bilateral_1d(
-                x*0.3387**2, sigma_min=1.0, sigma_range_min=3.0, min_int=10, gain=1.0, read_noise_var=4.0
+                x*0.6774**2, sigma_min=1.0, sigma_range_min=3.0, min_int=10, gain=1.0, read_noise_var=4.0
             ))
     )
 

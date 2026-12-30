@@ -112,7 +112,7 @@ def retrieve_traces(
         frame_interval: int, time between successive frames; sets t_char = 20 // frame_interval
         remove_end_mitosis: bool, if True exclude traces that end mitotic at frame exp_length-1; otherwise allow a single end-plateau
     OUTPUTS:
-        intensity_traces: dict[str, list[npt.NDArray]], per channel, corrected intensities ((intensity - bkg) * shading) - offset
+        intensity_traces: dict[str, list[npt.NDArray]], per channel, corrected intensities ((intensity - bkg) / shading) - offset
         semantic_traces: list[npt.NDArray], unpadded semantic traces
         frame_traces: list[npt.NDArray], actual frame numbers for each trace
         area_traces: list[npt.NDArray], cell area per frame for each trace
@@ -167,7 +167,7 @@ def retrieve_traces(
             shading = cell_df[cols["shading"]].to_numpy()
             offset = cell_df[cols["offset"]].to_numpy()
 
-            intensity_traces[wl].append(((intensity - bkg) * shading) - offset)
+            intensity_traces[wl].append(((intensity - bkg) / shading) - offset)
             raw_intensity_traces[wl].append(intensity)
             bkg_traces[wl].append(bkg)
             shading_traces[wl].append(shading)

@@ -1023,7 +1023,7 @@ if __name__ == "__main__":
         dead = analysis_df.query(f"particle=={cell_id}")["dead_flag"].to_numpy()
         semantic_smoothed = analysis_df.query(f"particle=={cell_id}")["semantic_smoothed"].to_numpy()
         dead_score = np.sum(semantic_smoothed * dead)
-        corr_intensity = ((intensity - bkg) * shading) - offset
+        corr_intensity = ((intensity - bkg) / shading) - offset
 
         _, range_crit, _ = validate_cyclin_b_trace(corr_intensity, semantic_smoothed)
 
