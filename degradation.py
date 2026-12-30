@@ -613,18 +613,23 @@ def cycb_batch_analyze_nochrom(
 
 if __name__ == "__main__":
 
-    version = '0.3'
+    # Run settings come from bash_scripts/run_params.ini
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+    import pipeline_params
 
-    root_dir = Path("/nfs/turbo/umms-ajitj/anishjv/cyclinb_analysis/20250621-cycb-noc")
+    params = pipeline_params.load()
+    version = params["deg"]["version"]
+    root_dir = Path(params["general"]["experiment_dir"])
 
     # Fluorescence channels to extract traces for. GFP (Cyclin B) is required and keeps the
     # legacy output columns; every other channel gets '{channel}_intensity', '{channel}_bkg', etc.
-    channels = ["GFP"]
+    channels = pipeline_params.as_list(params["general"]["channels"])
 
     # True: skip chromatin segmentation (writes *_cycb_only.xlsx).
     # False: segment unaligned chromatin from the chromatin_channel movie (writes *_cycb_chromatin.xlsx).
-    cycb_only = False
-    chromatin_channel = "Texas Red"
+    cycb_only = params["deg"].getboolean("cycb_only")
+    chromatin_channel = params["deg"]["chromatin_channel"]
+    frame_interval_minutes = params["deg"].getfloat("frame_interval_minutes")
 
     if "GFP" not in channels:
         print("channels must include 'GFP' (Cyclin B)")
@@ -651,7 +656,7 @@ if __name__ == "__main__":
         name_stub = str(name_stub)
 
         an_paths = glob.glob(f"{dir}/*analysis.xlsx")
-        inst_paths = glob.glob(f"{dir}/*instance_movie.tif")
+        inst_paths = glob.glob(f"{dir}/*instance.tif")
 
         if not cycb_only:
             chromatin_paths += [
@@ -690,7 +695,7 @@ if __name__ == "__main__":
             analysis_paths,
             instance_paths,
             chromatin_paths,
-            frame_interval_minutes=4.0,
+            frame_interval_minutes=frame_interval_minutes,
             version=version,
             channels=channels
         )
@@ -712,7 +717,7 @@ if __name__ == "__main__":
             positions,
             analysis_paths,
             instance_paths,
-            frame_interval_minutes=4.0,
+            frame_interval_minutes=frame_interval_minutes,
             version=version,
             channels=channels
         )

@@ -16,8 +16,6 @@ import math
 import sys
 from typing import Optional
 
-# Channel names as they appear in movie/map filenames (e.g. *_G04_s4_Texas Red.tif)
-CHANNELS = ["GFP", "Texas Red"]
 
 def measure_diagonal_network_path(img: np.ndarray, seg: np.ndarray, strip_width: int = 10):
     """
@@ -449,10 +447,16 @@ def load_channel_maps(root_dir_path: str, channel: str) -> Optional[tuple[npt.ND
 
 
 def main():
-    # --- Config ---
-    root_dir_path = "/nfs/turbo/umms-ajitj/anishjv/cyclinb_analysis/20251028-cycb-gsk"
-    img_dir_path = "/nfs/turbo/umms-ajitj/anishjv/cyclinb_analysis/20251028-cycb-gsk"
+    # --- Config (from bash_scripts/run_params.ini) ---
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
+    import pipeline_params
 
+    params = pipeline_params.load()
+    root_dir_path = params["general"]["experiment_dir"]
+    img_dir_path = root_dir_path
+
+    # Channel names as they appear in movie/map filenames (e.g. *_G04_s4_Texas Red.tif)
+    CHANNELS = pipeline_params.as_list(params["general"]["channels"])
 
     print("Loading Maps...")
     channel_maps = {}
